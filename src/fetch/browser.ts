@@ -2,20 +2,22 @@ import {
 	type Browser,
 	type BrowserContext,
 	chromium,
+	type Page,
 	type Response,
 } from "playwright-core";
 import { err, ok, type Result } from "../result.ts";
 import { classifyStatus, hasChallengeSignal } from "./classify.ts";
 import { type FetchError, fetchError } from "./errors.ts";
 
-export type BrowserFetchOptions = {
+export type BrowserSessionOptions = {
 	cdpUrl: string;
-	timeoutMs: number;
 	maxConcurrency: number;
 	vet: (url: URL) => Promise<Result<unknown, FetchError>>;
 	isBlockedAddress: (address: string) => boolean;
 	connect?: (cdpUrl: string, timeoutMs: number) => Promise<Browser>;
 };
+
+export type BrowserFetchOptions = BrowserSessionOptions & { timeoutMs: number };
 
 export type BrowserPage = { status: number; finalUrl: string; html: string };
 
@@ -23,28 +25,100 @@ export type BrowserFetcher = (
 	url: string,
 ) => Promise<Result<BrowserPage, FetchError>>;
 
+export type BrowserTask<T> = {
+	/** 最初に開く URL。ブラウザにつなぐ前に検査する */
+	url: string;
+	timeoutMs: number;
+	work: (
+		page: Page,
+		target: URL,
+		remainingMs: () => number,
+	) => Promise<Result<T, FetchError>>;
+};
+
+/**
+ * 共有ブラウザで 1 つのページを操作する。
+ * 接続、制限時間、SSRF の検査、後始末をここで持ち、ページで何をするかは task に任せる。
+ * 同時実行の上限は、この関数から作ったすべての取得で共有する。
+ */
+export type BrowserRunner = <T>(
+	task: BrowserTask<T>,
+) => Promise<Result<T, FetchError>>;
+
 const SETTLE_MS = 3_000;
 const CHALLENGE_WAIT_MS = 10_000;
 
-export function createBrowserFetcher(
-	opts: BrowserFetchOptions,
-): BrowserFetcher {
+export function createBrowserRunner(
+	opts: BrowserSessionOptions,
+): BrowserRunner {
 	const connect =
 		opts.connect ??
 		((cdpUrl: string, timeoutMs: number) =>
 			chromium.connectOverCDP(cdpUrl, { timeout: timeoutMs }));
 	const limit = createLimiter(opts.maxConcurrency);
-	return (url) => limit(() => fetchWithBrowser(url, opts, connect));
+	return (task) => limit(() => runTask(task, opts, connect));
 }
 
-async function fetchWithBrowser(
-	url: string,
+export function createBrowserFetcher(
 	opts: BrowserFetchOptions,
+): BrowserFetcher {
+	return browserFetcherOn(createBrowserRunner(opts), opts.timeoutMs);
+}
+
+export function browserFetcherOn(
+	run: BrowserRunner,
+	timeoutMs: number,
+): BrowserFetcher {
+	return (url) =>
+		run({
+			url,
+			timeoutMs,
+			work: async (page, target, remainingMs) => {
+				let mainResponse: Response | null = null;
+				page.on("response", (res) => {
+					if (
+						res.request().isNavigationRequest() &&
+						res.frame() === page.mainFrame()
+					) {
+						mainResponse = res;
+					}
+				});
+
+				await page.goto(target.href, {
+					waitUntil: "domcontentloaded",
+					timeout: timeoutMs,
+				});
+				await settle(page);
+
+				let result = await readPage(page, mainResponse);
+				if (!result.ok && result.error.type === "challenge") {
+					// JavaScript の challenge は数秒で解けて本来のページへ移ることがあるので、一度だけ待つ
+					const remaining = remainingMs() - SETTLE_MS;
+					if (remaining > 0) {
+						await page
+							.waitForEvent("framenavigated", {
+								predicate: (frame) => frame === page.mainFrame(),
+								timeout: Math.min(CHALLENGE_WAIT_MS, remaining),
+							})
+							.then(() => page.waitForLoadState("domcontentloaded"))
+							.then(() => settle(page))
+							.catch(() => undefined);
+						result = await readPage(page, mainResponse);
+					}
+				}
+				return result;
+			},
+		});
+}
+
+async function runTask<T>(
+	task: BrowserTask<T>,
+	opts: BrowserSessionOptions,
 	connect: (cdpUrl: string, timeoutMs: number) => Promise<Browser>,
-): Promise<Result<BrowserPage, FetchError>> {
+): Promise<Result<T, FetchError>> {
 	let target: URL;
 	try {
-		target = new URL(url);
+		target = new URL(task.url);
 	} catch {
 		return err(fetchError("ssrf_blocked", "invalid url"));
 	}
@@ -54,7 +128,7 @@ async function fetchWithBrowser(
 	const startedAt = Date.now();
 	let browser: Browser;
 	try {
-		browser = await connect(opts.cdpUrl, opts.timeoutMs);
+		browser = await connect(opts.cdpUrl, task.timeoutMs);
 	} catch {
 		return err(fetchError("browser_unavailable", "cannot connect to browser"));
 	}
@@ -64,7 +138,7 @@ async function fetchWithBrowser(
 	const timer = setTimeout(() => {
 		timedOut = true;
 		void browser.close().catch(() => undefined);
-	}, opts.timeoutMs);
+	}, task.timeoutMs);
 	const guard = createGuard(opts);
 
 	try {
@@ -74,41 +148,12 @@ async function fetchWithBrowser(
 			locale: "ja-JP",
 		});
 		await guard.install(context);
-
 		const page = await context.newPage();
-		let mainResponse: Response | null = null;
-		page.on("response", (res) => {
-			if (
-				res.request().isNavigationRequest() &&
-				res.frame() === page.mainFrame()
-			) {
-				mainResponse = res;
-			}
-		});
-
-		await page.goto(target.href, {
-			waitUntil: "domcontentloaded",
-			timeout: opts.timeoutMs,
-		});
-		await settle(page);
-
-		let result = await readPage(page, mainResponse);
-		if (!result.ok && result.error.type === "challenge") {
-			// JavaScript の challenge は数秒で解けて本来のページへ移ることがあるので、一度だけ待つ
-			const remaining = opts.timeoutMs - (Date.now() - startedAt) - SETTLE_MS;
-			if (remaining > 0) {
-				await page
-					.waitForEvent("framenavigated", {
-						predicate: (frame) => frame === page.mainFrame(),
-						timeout: Math.min(CHALLENGE_WAIT_MS, remaining),
-					})
-					.then(() => page.waitForLoadState("domcontentloaded"))
-					.then(() => settle(page))
-					.catch(() => undefined);
-				result = await readPage(page, mainResponse);
-			}
-		}
-
+		const result = await task.work(
+			page,
+			target,
+			() => task.timeoutMs - (Date.now() - startedAt),
+		);
 		const blocked = await guard.blocked();
 		if (blocked) return err(blocked);
 		return result;
@@ -128,7 +173,7 @@ async function fetchWithBrowser(
  * route はリダイレクトの先と、検査の後にブラウザが引き直した DNS の結果を止められない。
  * そのため応答の接続先アドレスを後から確かめ、拒否範囲に届いていたら取得結果ごと捨てる。
  */
-function createGuard(opts: BrowserFetchOptions) {
+function createGuard(opts: BrowserSessionOptions) {
 	let violation: FetchError | null = null;
 	const pending: Promise<void>[] = [];
 

@@ -9,6 +9,8 @@ export type Config = {
 	ssrfExtraBlockedCidrs: string | undefined;
 	maxTextChars: number;
 	userAgent: string;
+	/** シャドウバンの判定サイトの URL。公開の repo に置かないため設定で渡す。無ければ checkShadowban を使わない */
+	shadowbanSiteUrl: string | undefined;
 	/** Miniflux の新着を地区で振り分けて Discord に送る。MINIFLUX_WEBHOOK_SECRET が無ければ使わない */
 	routing: RoutingConfig | undefined;
 };
@@ -83,6 +85,18 @@ const EnvSchema = v.object({
 	AREA_MAPS_D1_API_TOKEN: v.optional(v.string()),
 	AREA_MAPS_REFRESH_SECONDS: v.optional(intString(10, 86400), "300"),
 	DISCORD_WEBHOOKS: v.optional(DiscordWebhooksSchema),
+	SHADOWBAN_SITE_URL: v.optional(
+		v.pipe(
+			v.string(),
+			v.check((s) => {
+				try {
+					return new URL(s).protocol === "https:";
+				} catch {
+					return false;
+				}
+			}, "must be a https:// URL"),
+		),
+	),
 	USER_AGENT: v.optional(
 		v.string(),
 		"chatsumi/0.0 (+https://github.com/ochanuco/chatsumi)",
@@ -112,6 +126,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 		ssrfExtraBlockedCidrs: e.SSRF_EXTRA_BLOCKED_CIDRS,
 		maxTextChars: e.MAX_TEXT_CHARS,
 		userAgent: e.USER_AGENT,
+		shadowbanSiteUrl: e.SHADOWBAN_SITE_URL,
 	};
 }
 

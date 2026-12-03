@@ -1,6 +1,11 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { FetchText, FetchTextInput, FetchTextResponse } from "./api.ts";
+import type {
+	CheckShadowban,
+	FetchText,
+	FetchTextInput,
+	FetchTextResponse,
+} from "./api.ts";
 import { createApp } from "./app.ts";
 import type { MinifluxEntry } from "./notify/miniflux.ts";
 
@@ -261,5 +266,92 @@ describe("POST /webhooks/miniflux", () => {
 			body: JSON.stringify({ url: "https://example.com" }),
 		});
 		expect(res.status).toBe(401);
+	});
+});
+
+describe("POST /checkShadowban", () => {
+	const report = {
+		ok: true as const,
+		screenName: "example_user",
+		account: {
+			notFound: false,
+			suspended: false,
+			protected: false,
+			noTweet: false,
+			searchSuggestionBan: false,
+			searchBan: false,
+			ghostBan: false,
+			replyDeboosting: false,
+			noReply: false,
+		},
+		posts: [],
+	};
+
+	function setupCheck(checkShadowban?: CheckShadowban) {
+		const logs: Record<string, unknown>[] = [];
+		const app = createApp({
+			verifyAccess: async (token) => token === "good",
+			fetchText: async () => okResponse,
+			checkShadowban,
+			log: (line) => logs.push(line),
+		});
+		const post = (body: unknown, token: string | null = "good") =>
+			app.request("/checkShadowban", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					...(token ? { "Cf-Access-Jwt-Assertion": token } : {}),
+				},
+				body: JSON.stringify(body),
+			});
+		return { logs, post };
+	}
+
+	it("先頭の @ と空白を外して渡し、結果をそのまま返す", async () => {
+		const check = vi.fn<CheckShadowban>(async () => report);
+		const { post, logs } = setupCheck(check);
+		const res = await post({ screenName: " @example_user " });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual(report);
+		expect(check).toHaveBeenCalledWith({ screenName: "example_user" });
+		expect(logs[0]).toMatchObject({ result: "ok", posts: 0 });
+		expect(JSON.stringify(logs)).not.toContain("example_user");
+	});
+
+	it("トークンが無ければ 401", async () => {
+		const res = await setupCheck(async () => report).post(
+			{ screenName: "example_user" },
+			null,
+		);
+		expect(res.status).toBe(401);
+	});
+
+	it.each([
+		["空", ""],
+		["16 文字", "a".repeat(16)],
+		["使えない文字", "bad-name"],
+		["文字列でない", 1],
+	])("screenName が%sなら 400", async (_name, screenName) => {
+		const res = await setupCheck(async () => report).post({ screenName });
+		expect(res.status).toBe(400);
+	});
+
+	it("共有ブラウザが無ければ browser_unavailable", async () => {
+		const res = await setupCheck().post({ screenName: "example_user" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			ok: false,
+			error: { type: "browser_unavailable" },
+		});
+	});
+
+	it("判定の失敗は 200 で type を返す", async () => {
+		const { post, logs } = setupCheck(async () => ({
+			ok: false,
+			error: { type: "rate_limited", message: "busy" },
+		}));
+		const res = await post({ screenName: "example_user" });
+		expect(res.status).toBe(200);
+		expect(logs[0]).toMatchObject({ result: "rate_limited" });
 	});
 });

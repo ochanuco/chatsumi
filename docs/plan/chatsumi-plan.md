@@ -9,10 +9,11 @@ chatsumi は外のデータを摘んでくる窓口。docker01 で動くコン�
 1. 段階 1：yunomi の `web_fetch`（CE8）が `fetchText` を呼び、貼られた URL のタイトルと本文を読める。JavaScript で描画するページや、http の取得が弾かれるページも、共有ブラウザで読める。
 2. 段階 2：yunomi の CE9 が `listRecent` を呼び、Miniflux の RSS の新着を読める。
 3. 段階 3：Miniflux が新着を見つけると、chatsumi が地区で振り分けて、地区ごとの Discord のチャンネルやスレッドに送る。
+4. 段階 4：chabashira の Worker が `checkShadowban` を定期的に呼び、自分の X アカウントのポストごとの検索除外の判定を記録する。chatsumi は判定を取って返すだけで、記録と変化の通知は chabashira が持つ。
 
 ## API
 
-どちらも `POST` で JSON を受けて JSON を返す。入力は Valibot で検証し、不正なら 400 を返す。
+どれも `POST` で JSON を受けて JSON を返す。入力は Valibot で検証し、不正なら 400 を返す。
 
 ### `POST /fetchText`
 
@@ -55,6 +56,37 @@ chatsumi は外のデータを摘んでくる窓口。docker01 で動くコン�
 
 `ssrf_blocked`、`not_found`、`auth_required`、`too_large`、`unsupported_content_type`、`timeout` はやり直さない。browser でも結果が変わらないか、制限時間を使い切っているため。弾かれてやり直した browser も失敗したときは、browser の失敗を返す。中身が空でやり直した browser が失敗したときは、http の結果を返す。
 
+### `POST /checkShadowban`（段階 4）
+
+入力：`{ screenName }`。X のユーザー名で、先頭の `@` と前後の空白は外す。英数字と `_` で 1〜15 文字。
+
+判定サイト（URL は環境変数 `SHADOWBAN_SITE_URL` で渡し、この repo には書かない）を共有ブラウザで開き、直近のポストの判定も求める項目を入れてユーザー名を送信し、画面が受け取った判定の応答（`/api/check-by-user`）を読む。判定の API はサイトのスクリプトが鍵を作って呼ぶもので、chatsumi からは直接呼ばない。ページの読み込みから判定まで 5 秒ほどかかる。制限時間は 45 秒。
+
+成功：`{ ok: true, screenName, account, posts }`
+
+- `account`：`notFound`、`suspended`、`protected`、`noTweet`、`searchSuggestionBan`、`searchBan`、`ghostBan`、`replyDeboosting`、`noReply`。判定サイトが値を返さなかった項目は `null`。
+- `posts`：直近のポスト（固定ポストを含めて 21 件ほど）。各要素は次のとおり。
+
+| 項目      | 型             | 内容                                                                                         |
+| --------- | -------------- | -------------------------------------------------------------------------------------------- |
+| `id`      | string \| null | ツイート ID。2^53 を超えるので文字列。URL から取れなければ `null`                            |
+| `url`     | string         | ポストの URL                                                                                 |
+| `type`    | string \| null | `POST`・`REPOST`・`QUOTE` など。判定サイトの値のまま                                         |
+| `pinned`  | boolean        | 固定ポストか                                                                                 |
+| `verdict` | string         | `search_ok`・`search_excluded`・`quote_source_excluded`・`error`。判定サイトの表示に合わせる |
+| `status`  | string \| null | 判定サイトの値のまま（`AVAILABLE`、`FORBIDDEN`、`QUATE_FORBIDDEN`、`NOT_FOUND` など）        |
+| `code`    | number \| null | 判定サイトが付ける HTTP のステータス                                                         |
+
+`verdict` は `AVAILABLE` を `search_ok`、`FORBIDDEN` を `search_excluded`、`QUATE_FORBIDDEN` を `quote_source_excluded` にし、それ以外（知らない値を含む）を `error` にする。
+
+アカウントが見つからない、凍結、非公開、ポストが無いときは、`posts` が空でも成功として返す。それ以外で `posts` が無ければ `upstream_error` にする。
+
+失敗：`{ ok: false, error: { type, message } }`。`type` は `fetchText` と同じ一覧から使う。
+
+- `rate_limited`：判定サイトが混んでいて判定が空のまま返った（`api_status` の `rate_limit`）、または判定の API が 429 を返した。判定が空でも「BAN なし」と区別できるよう、成功にはしない
+- `upstream_error`：判定の API が 429 以外の失敗を返した、応答の形が違う
+- `timeout`、`network_error`、`browser_unavailable`、`ssrf_blocked`：`fetchText` の browser と同じ
+
 ### `POST /listRecent`（段階 2）
 
 入力：`{ since, limit }`。`since` は ISO 8601 の時刻、`limit` は 1〜100。
@@ -92,6 +124,7 @@ browser の取得では、ページが出すすべてのリクエスト（iframe
 | E1   | 段階 1。`fetchText` で http と browser の両方の取り方で URL を読める | E0        |
 | E2   | 段階 2。`listRecent` で Miniflux の新着を読める                      | E1 の F01 |
 | E3   | 段階 3。Miniflux の新着を地区で振り分けて Discord に送る             | E1 の F01 |
+| E4   | 段階 4。`checkShadowban` で X のポストごとの検索除外の判定を取れる   | E1 の F04 |
 
 ### E0. 土台
 
@@ -116,6 +149,12 @@ browser の取得では、ページが出すすべてのリクエスト（iframe
 - 非ゴール：表を編集する画面や API、送った記事の記録、changedetection.io の通知。
 - Done：架空の地名の表を使ったテストで、別名の長い一致が優先され、除外する語が地区を決めず、見出しで決まらなければ本文で先に出た別名が使われる。署名が合わない webhook は捨てられる。
 
+### E4. シャドウバンの判定（段階 4）
+
+- 技術範囲：判定サイトの画面の操作と、判定の応答の読み取り、`checkShadowban` の口。共有ブラウザの接続・制限時間・SSRF の検査・同時実行の上限は、`fetchText` の browser と共有する。
+- 非ゴール：判定の記録、前回との比較、通知、定期実行（chabashira が持つ）。対象のアカウントの管理。
+- Done：判定サイトに見立てたページを使った実ブラウザのテストで、チェックを入れて送信し、応答を読める。docker01 の chatsumi を chabashira から呼んで、実在のアカウントの判定が返る。
+
 ## Issue 一覧
 
 番号は計画上の ID。右端の列が GitHub Issue の番号。
@@ -130,6 +169,7 @@ browser の取得では、ページが出すすべてのリクエスト（iframe
 | L01 | E2   | Miniflux の adapter                              | F01           | -               | #7     |
 | L03 | E2   | listRecent の組み立て                            | L01           | -               | #9     |
 | N01 | E3   | Miniflux の新着を地区で振り分けて Discord に送る | F01           | -               | #28    |
+| S01 | E4   | 判定サイトの操作と checkShadowban                | F01, F04      | -               | -      |
 
 ## 依存グラフ
 
@@ -142,6 +182,7 @@ graph LR
   F01 --> L01
   L01 --> L03
   F01 --> N01
+  F01 & F04 --> S01
 ```
 
 F05 は F04 を待たずに http だけで組み立て、F04 が入ったら browser への切り替えを足す。
@@ -154,6 +195,8 @@ F05 は F04 を待たずに http だけで組み立て、F04 が入ったら bro
 - Miniflux の webhook は任意のヘッダーを付けられず、Access のサービストークンを持てない。webhook の受け口だけは JWT の検証から外して署名で確かめ、docker01 の中から届く経路（Tunnel を通さない）にできるか。
 - `X-Miniflux-Signature` は、本文の HMAC-SHA256 の 16 進として検証している。Miniflux の文書は 16 進と明記していないので、実際の要求で確かめる。
 - Cloudflare Access の JWT を chatsumi で検証するために、チームドメインと Application の AUD を chabatake の `docker01/chatsumi/` の環境変数に渡す。
+
+- 判定サイトの利用規約と、定期的に呼んでよい間隔。
 
 ## 判断が必要な点
 
