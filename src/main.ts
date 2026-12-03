@@ -4,10 +4,11 @@ import { createD1AreaMapLoader } from "./areas/d1.ts";
 import { createAreaStore } from "./areas/store.ts";
 import { createAccessVerifier } from "./auth/access.ts";
 import { loadConfig } from "./config.ts";
-import { createFetchText } from "./fetch/fetchText.ts";
+import { createFetchText, createSharedBrowser } from "./fetch/fetchText.ts";
 import { createSendDiscord } from "./notify/discord.ts";
 import { createRouteEntries } from "./notify/route.ts";
 import { createPostJson } from "./outbound/post.ts";
+import { createCheckShadowban } from "./shadowban/check.ts";
 
 const config = loadConfig(process.env);
 const log = (line: Record<string, unknown>) =>
@@ -38,6 +39,8 @@ if (config.routing) {
 	};
 }
 
+const browser = createSharedBrowser(config);
+
 const app = createApp({
 	minifluxWebhook,
 	log,
@@ -45,7 +48,11 @@ const app = createApp({
 		teamDomain: config.accessTeamDomain,
 		audience: config.accessAudience,
 	}),
-	fetchText: createFetchText(config),
+	fetchText: createFetchText(config, browser),
+	checkShadowban:
+		browser && config.shadowbanSiteUrl
+			? createCheckShadowban({ run: browser, siteUrl: config.shadowbanSiteUrl })
+			: undefined,
 });
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {

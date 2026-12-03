@@ -1,7 +1,9 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as v from "valibot";
 import {
+	type CheckShadowban,
+	CheckShadowbanInputSchema,
 	type FetchText,
 	type FetchTextInput,
 	FetchTextInputSchema,
@@ -17,6 +19,8 @@ const MAX_WEBHOOK_BYTES = 5 * 1024 * 1024;
 export type AppDeps = {
 	verifyAccess: (token: string | undefined) => Promise<boolean>;
 	fetchText: FetchText;
+	/** 共有ブラウザか判定サイトの URL が無ければ渡さない。そのときは browser_unavailable を返す */
+	checkShadowban?: CheckShadowban;
 	/** 無ければ webhook の口は 404 を返す */
 	minifluxWebhook?: { secret: string; routeEntries: RouteEntries };
 	log?: (line: Record<string, unknown>) => void;
@@ -118,37 +122,11 @@ export function createApp(deps: AppDeps): Hono {
 			log({ ...entry, status, durationMs: Date.now() - startedAt });
 		};
 
-		const body: unknown = await c.req.json().catch(() => undefined);
-		if (body === undefined) {
+		const parsed = await readInput(c, FetchTextInputSchema);
+		if (!parsed.ok) {
 			entry.result = "invalid_request";
 			finish(400);
-			return c.json(
-				{
-					ok: false,
-					error: {
-						type: "invalid_request",
-						message: "body must be valid JSON",
-					},
-				},
-				400,
-			);
-		}
-		const parsed = v.safeParse(FetchTextInputSchema, body);
-		if (!parsed.success) {
-			entry.result = "invalid_request";
-			finish(400);
-			return c.json(
-				{
-					ok: false,
-					error: {
-						type: "invalid_request",
-						message: parsed.issues
-							.map((i) => `${v.getDotPath(i) ?? "body"}: ${i.message}`)
-							.join("; "),
-					},
-				},
-				400,
-			);
+			return c.json(parsed.body, 400);
 		}
 		const input: FetchTextInput = parsed.output;
 		entry.host = new URL(input.url).host;
@@ -168,7 +146,84 @@ export function createApp(deps: AppDeps): Hono {
 		}
 	});
 
+	app.post("/checkShadowban", async (c) => {
+		const startedAt = Date.now();
+		const entry: Record<string, unknown> = {
+			route: "/checkShadowban",
+			method: "POST",
+		};
+		const finish = (status: number) => {
+			log({ ...entry, status, durationMs: Date.now() - startedAt });
+		};
+
+		const parsed = await readInput(c, CheckShadowbanInputSchema);
+		if (!parsed.ok) {
+			entry.result = "invalid_request";
+			finish(400);
+			return c.json(parsed.body, 400);
+		}
+		if (!deps.checkShadowban) {
+			entry.result = "browser_unavailable";
+			finish(200);
+			return c.json(
+				{
+					ok: false,
+					error: {
+						type: "browser_unavailable",
+						message: "shadowban check is not configured",
+					},
+				},
+				200,
+			);
+		}
+
+		try {
+			const result = await deps.checkShadowban(parsed.output);
+			entry.result = result.ok ? "ok" : result.error.type;
+			if (result.ok) entry.posts = result.posts.length;
+			finish(200);
+			return c.json(result, 200);
+		} catch (error) {
+			entry.result = "internal_error";
+			entry.exception = error instanceof Error ? error.name : "unknown";
+			finish(500);
+			return c.json({ ok: false, error: { type: "internal_error" } }, 500);
+		}
+	});
+
 	app.notFound((c) => c.json({ ok: false, error: { type: "not_found" } }, 404));
 
 	return app;
+}
+
+async function readInput<
+	TSchema extends v.GenericSchema<unknown, unknown, v.BaseIssue<unknown>>,
+>(
+	c: Context,
+	schema: TSchema,
+): Promise<
+	| { ok: true; output: v.InferOutput<TSchema> }
+	| {
+			ok: false;
+			body: { ok: false; error: { type: "invalid_request"; message: string } };
+	  }
+> {
+	const invalid = (message: string) => ({
+		ok: false as const,
+		body: {
+			ok: false as const,
+			error: { type: "invalid_request" as const, message },
+		},
+	});
+	const body: unknown = await c.req.json().catch(() => undefined);
+	if (body === undefined) return invalid("body must be valid JSON");
+	const parsed = v.safeParse(schema, body);
+	if (!parsed.success) {
+		return invalid(
+			parsed.issues
+				.map((i) => `${v.getDotPath(i) ?? "body"}: ${i.message}`)
+				.join("; "),
+		);
+	}
+	return { ok: true, output: parsed.output };
 }

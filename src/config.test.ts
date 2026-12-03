@@ -15,7 +15,14 @@ describe("loadConfig", () => {
 			maxTextChars: 20000,
 			userAgent: "chatsumi/0.0 (+https://github.com/ochanuco/chatsumi)",
 			routing: undefined,
+			shadowbanSiteUrl: undefined,
 		});
+	});
+
+	it("判定サイトの URL が https でなければ起動しない", () => {
+		expect(() =>
+			loadConfig({ ...base, SHADOWBAN_SITE_URL: "http://checker.example/" }),
+		).toThrow(/SHADOWBAN_SITE_URL/);
 	});
 
 	it("指定値を読む", () => {
@@ -27,8 +34,10 @@ describe("loadConfig", () => {
 			SSRF_EXTRA_BLOCKED_CIDRS: "10.1.0.0/16",
 			MAX_TEXT_CHARS: "100",
 			USER_AGENT: "ua",
+			SHADOWBAN_SITE_URL: "https://checker.example/",
 		});
 		expect(config).toMatchObject({
+			shadowbanSiteUrl: "https://checker.example/",
 			port: 3000,
 			browserCdpUrl: "ws://browser:9222",
 			browserMaxConcurrency: 4,

@@ -4,6 +4,7 @@
 
 - `fetchText`: URL のタイトルと本文テキストを返す
 - `listRecent`: Miniflux の新着を返す
+- `checkShadowban`: X のアカウントのシャドウバンの判定と、直近 20 件のポストごとの検索除外の判定を返す。判定サイトの画面を共有ブラウザで操作して取る
 - Miniflux の webhook を受け、新着を地区で振り分けて Discord に送る。振り分けの規則は D1 から読む（[ADR-0001](docs/adr/0001-read-area-rules-from-d1.md)、[ADR-0002](docs/adr/0002-route-miniflux-entries-to-discord.md)）
 
 計画は [docs/plan/](docs/plan/)、配置は `ochanuco/chabatake` の `docker01/chatsumi/` にある。
@@ -21,16 +22,17 @@ curl -X POST localhost:8080/fetchText -H 'content-type: application/json' \
 
 ## 環境変数
 
-| 名前                       | 必須 | 内容                                                                                              |
-| -------------------------- | ---- | ------------------------------------------------------------------------------------------------- |
-| `CF_ACCESS_TEAM_DOMAIN`    | ○    | Access のチームドメイン（`<team>.cloudflareaccess.com`）                                          |
-| `CF_ACCESS_AUD`            | ○    | Access の Application の AUD                                                                      |
-| `BROWSER_CDP_URL`          |      | 共有ブラウザの CDP（docker01 では `ws://host.docker.internal:3000`）。なければ browser を使わない |
-| `BROWSER_MAX_CONCURRENCY`  |      | browser の同時実行数（既定 2）                                                                    |
-| `SSRF_EXTRA_BLOCKED_CIDRS` |      | 追加で拒否する CIDR（カンマ区切り）。宅内の公開アドレスなど                                       |
-| `MAX_TEXT_CHARS`           |      | 本文の切り詰めの長さ（既定 20000）                                                                |
-| `USER_AGENT`               |      | http の取得の User-Agent                                                                          |
-| `PORT`                     |      | 待ち受けのポート（既定 8080）                                                                     |
+| 名前                       | 必須 | 内容                                                                                                  |
+| -------------------------- | ---- | ----------------------------------------------------------------------------------------------------- |
+| `CF_ACCESS_TEAM_DOMAIN`    | ○    | Access のチームドメイン（`<team>.cloudflareaccess.com`）                                              |
+| `CF_ACCESS_AUD`            | ○    | Access の Application の AUD                                                                          |
+| `BROWSER_CDP_URL`          |      | 共有ブラウザの CDP（docker01 では `ws://host.docker.internal:3000`）。なければ browser を使わない     |
+| `BROWSER_MAX_CONCURRENCY`  |      | browser の同時実行数（既定 2）。`fetchText` と `checkShadowban` で分け合う                            |
+| `SSRF_EXTRA_BLOCKED_CIDRS` |      | 追加で拒否する CIDR（カンマ区切り）。宅内の公開アドレスなど                                           |
+| `MAX_TEXT_CHARS`           |      | 本文の切り詰めの長さ（既定 20000）                                                                    |
+| `USER_AGENT`               |      | http の取得の User-Agent                                                                              |
+| `SHADOWBAN_SITE_URL`       |      | シャドウバンの判定サイトの URL（https）。`BROWSER_CDP_URL` と両方あるときだけ `checkShadowban` を使う |
+| `PORT`                     |      | 待ち受けのポート（既定 8080）                                                                         |
 
 ### 地区の振り分けと Discord への通知
 

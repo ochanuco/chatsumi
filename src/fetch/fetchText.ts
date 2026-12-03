@@ -7,7 +7,12 @@ import {
 import { extractDocument, extractPlainText } from "../extract/html.ts";
 import { truncateText } from "../extract/truncate.ts";
 import type { Result } from "../result.ts";
-import { type BrowserFetcher, createBrowserFetcher } from "./browser.ts";
+import {
+	type BrowserFetcher,
+	type BrowserRunner,
+	browserFetcherOn,
+	createBrowserRunner,
+} from "./browser.ts";
 import type { FetchError, FetchErrorType } from "./errors.ts";
 import { type HttpResponse, httpGet } from "./http.ts";
 import {
@@ -34,32 +39,40 @@ export type FetchTextDeps = {
 	maxTextChars: number;
 };
 
-export function createFetchText(config: Config): FetchText {
-	const extraBlocked =
-		config.ssrfExtraBlockedCidrs === undefined
-			? undefined
-			: parseCidrList(config.ssrfExtraBlockedCidrs);
-	const ssrf = { resolve: defaultResolver, extraBlocked };
+/** 共有ブラウザ。fetchText とほかの取得で同時実行の上限を分け合うため、1 つだけ作る */
+export function createSharedBrowser(config: Config): BrowserRunner | null {
+	if (config.browserCdpUrl === undefined) return null;
+	const extraBlocked = extraBlockedOf(config);
+	return createBrowserRunner({
+		cdpUrl: config.browserCdpUrl,
+		maxConcurrency: config.browserMaxConcurrency,
+		vet: (url) => vetUrl(url, { resolve: defaultResolver, extraBlocked }),
+		isBlockedAddress: (address) => isBlockedAddress(address, extraBlocked),
+	});
+}
+
+function extraBlockedOf(config: Config) {
+	return config.ssrfExtraBlockedCidrs === undefined
+		? undefined
+		: parseCidrList(config.ssrfExtraBlockedCidrs);
+}
+
+export function createFetchText(
+	config: Config,
+	browser: BrowserRunner | null,
+): FetchText {
+	const extraBlocked = extraBlockedOf(config);
 	return createFetchTextWith({
 		httpGet: (url) =>
 			httpGet(url, {
-				...ssrf,
+				resolve: defaultResolver,
+				extraBlocked,
 				timeoutMs: HTTP_TIMEOUT_MS,
 				maxBytes: MAX_BYTES,
 				maxRedirects: MAX_REDIRECTS,
 				userAgent: config.userAgent,
 			}),
-		browserGet:
-			config.browserCdpUrl === undefined
-				? null
-				: createBrowserFetcher({
-						cdpUrl: config.browserCdpUrl,
-						timeoutMs: BROWSER_TIMEOUT_MS,
-						maxConcurrency: config.browserMaxConcurrency,
-						vet: (url) => vetUrl(url, ssrf),
-						isBlockedAddress: (address) =>
-							isBlockedAddress(address, extraBlocked),
-					}),
+		browserGet: browser && browserFetcherOn(browser, BROWSER_TIMEOUT_MS),
 		maxTextChars: config.maxTextChars,
 	});
 }

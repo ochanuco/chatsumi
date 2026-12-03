@@ -17,8 +17,9 @@ chatsumi は外のデータを摘んでくる窓口で、状態を持たない�
 - `src/main.ts`: 起動とシグナル処理だけを持つ。ビルドせず Node 24 の type stripping で実行する
 - `src/app.ts`: Hono の HTTP API。Access の JWT の検証、入力の検証、ログ。`src/api.ts` が API の型と入力のスキーマを持つ
 - `src/config.ts`: 環境変数の読み込みと検証。不正なら起動しない
-- `src/fetch/`: 取得。`ssrf.ts`（宛先の検査）、`http.ts`（検査つきの http の取得）、`browser.ts`（共有ブラウザでの取得）、`classify.ts`（ステータスと challenge の分類）、`fetchText.ts`（組み立てと mode の切り替え）
+- `src/fetch/`: 取得。`ssrf.ts`（宛先の検査）、`http.ts`（検査つきの http の取得）、`browser.ts`（共有ブラウザの接続・制限時間・SSRF の検査・同時実行の上限と、それを使うページの取得）、`classify.ts`（ステータスと challenge の分類）、`fetchText.ts`（組み立てと mode の切り替え）
 - `src/extract/`: 文字コードの判定、タイトルと本文の取り出し、切り詰め
+- `src/shadowban/`: シャドウバンの判定。`check.ts`（判定サイトの画面の操作）、`report.ts`（判定の応答の検証と形の変換）
 - `src/areas/`: 地区の振り分け。`rules.ts`（規則の形と判定）、`d1.ts`（D1 の REST API で規則を読む）、`store.ts`（読み直しとメモリへの保持）
 - `src/notify/`: `miniflux.ts`（webhook の署名と本文の形）、`discord.ts`（書式と送信）、`route.ts`（振り分けて送る）
 - `wrangler.jsonc`・`migrations/`: D1 の database `chatsumi` と表。chatsumi は Worker ではなく、wrangler はこのためだけに使う。表を変えたら `pnpm d1:migrate`
