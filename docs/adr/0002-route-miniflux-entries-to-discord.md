@@ -12,7 +12,7 @@ decision-makers:
 
 ## 要約
 
-地域ニュースの新着を地区ごとに Discord へ知らせる道について、Miniflux の webhook を chatsumi が受け、地区を判定して地区ごとの Discord の webhook に送る形を選び、Miniflux の連携だけで送る案と、changedetection.io の通知も chatsumi に集める案を退けた。地区での振り分けを 1 か所で行い、changedetection.io の通知の機能を捨てないためで、chatsumi が通知を持つことと、chatsumi が止まっている間の新着を知らせ損ねることは受け入れる。
+地域ニュースの新着を地区ごとに Discord へ知らせる道について、Miniflux の webhook を chatsumi が受け、地区を判定して地区ごとの Discord の webhook に送る形を選んだ。Miniflux の連携だけで送る案と、changedetection.io の通知も chatsumi に集める案は退けた。地区での振り分けを 1 か所で行い、changedetection.io の通知の機能を捨てないためである。chatsumi が通知を持つことと、chatsumi が止まっている間の新着を知らせ損ねることは受け入れる。
 
 ## 背景と課題
 
