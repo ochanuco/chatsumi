@@ -22,7 +22,7 @@ document.getElementById("name").addEventListener("keydown", async (e) => {
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
 			screen_name: e.target.value,
-			searchban: document.getElementById("searchban-check").checked,
+			searchban: document.getElementById("searchban-check")?.checked ?? true,
 		}),
 	});
 });
@@ -139,9 +139,23 @@ describe.skipIf(!executablePath)("createCheckShadowban（実ブラウザ）", ()
 		});
 	});
 
-	it("チェックボックスが無ければ site_changed", async () => {
+	it("チェックボックスが無い画面でも、そのまま送って応答を読む", async () => {
 		status = 200;
-		page = PAGE.replace('id="searchban-check"', 'id="renamed"');
+		page = PAGE.replace('<input type="checkbox" id="searchban-check">', "");
+		try {
+			const res = await check()({ screenName: "example_user" });
+			expect(res).toMatchObject({
+				ok: true,
+				posts: [{ verdict: "search_excluded" }],
+			});
+		} finally {
+			page = PAGE;
+		}
+	});
+
+	it("入力欄が無ければ site_changed", async () => {
+		status = 200;
+		page = PAGE.replace('<input type="text" id="name">', "");
 		try {
 			// 要素が現れるのを制限時間いっぱいまで待つので、短くする
 			const res = await check(2_000)({ screenName: "example_user" });
