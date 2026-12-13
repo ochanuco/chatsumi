@@ -50,10 +50,12 @@ export function createCheckShadowban(
 				const input = page.locator('input:not([type="checkbox"])').first();
 				try {
 					await input.waitFor({ timeout: remainingMs() });
-					// 外れていると直近 20 件の判定が返らない
-					await page
-						.locator("#searchban-check")
-						.check({ timeout: remainingMs() });
+					// 判定サイトがこのチェックボックスを出していた間は、外れていると直近 20 件の判定が返らなかった。
+					// 今の画面には無く、何もしなくても直近のポストが返る
+					const searchban = page.locator("#searchban-check");
+					if ((await searchban.count()) > 0) {
+						await searchban.check({ timeout: remainingMs() });
+					}
 					await input.fill(screenName, { timeout: remainingMs() });
 				} catch {
 					return err(fetchError("site_changed", "checker form not found"));

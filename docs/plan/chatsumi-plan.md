@@ -89,7 +89,7 @@ chatsumi は外のデータを摘んでくる窓口。docker01 で動くコン�
 - `network_error`：判定サイトのページが開けない、またはページ自体が失敗のステータスを返した
 - `rate_limited`：判定サイトが混んでいて判定が空のまま返った（`api_status` の `rate_limit`）、または判定の API が 429 を返した。判定が空でも「BAN なし」と区別できるよう、成功にはしない
 - `upstream_error`：判定の API が 429 以外の失敗を返した（`message` に応答の本文の頭を添える）、またはポストが返るはずなのに無い
-- `site_changed`：入力欄かチェックボックスが見つからない、送信しても判定の API が呼ばれない、応答が JSON でないか形が違う
+- `site_changed`：入力欄が見つからない、送信しても判定の API が呼ばれない、応答が JSON でないか形が違う
 - `timeout`、`browser_unavailable`、`ssrf_blocked`：`fetchText` の browser と同じ
 
 ### `POST /listRecent`（段階 2）
