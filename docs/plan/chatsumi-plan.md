@@ -32,20 +32,21 @@ chatsumi は外のデータを摘んでくる窓口。docker01 で動くコン�
 
 失敗：`{ ok: false, error: { type, message, mode } }`。HTTP のステータスは 200 で返し、`type` で判別する。
 
-| `type`                     | 意味                                               |
-| -------------------------- | -------------------------------------------------- |
-| `ssrf_blocked`             | 宛先が内部のアドレス、許していないスキームやポート |
-| `not_found`                | 404 / 410                                          |
-| `auth_required`            | 401 / 407                                          |
-| `forbidden`                | 403（challenge の印がない）                        |
-| `challenge`                | Cloudflare などの challenge、captcha               |
-| `rate_limited`             | 429                                                |
-| `upstream_error`           | 5xx、想定外のステータス                            |
-| `too_large`                | 展開後の本文が上限（5 MiB）を超えた                |
-| `unsupported_content_type` | HTML とテキスト以外                                |
-| `timeout`                  | 全体の制限時間を超えた                             |
-| `network_error`            | DNS の失敗、接続の失敗、リダイレクトの上限         |
-| `browser_unavailable`      | 共有ブラウザにつながらない                         |
+| `type`                     | 意味                                                              |
+| -------------------------- | ----------------------------------------------------------------- |
+| `ssrf_blocked`             | 宛先が内部のアドレス、許していないスキームやポート                |
+| `not_found`                | 404 / 410                                                         |
+| `auth_required`            | 401 / 407                                                         |
+| `forbidden`                | 403（challenge の印がない）                                       |
+| `challenge`                | Cloudflare などの challenge、captcha                              |
+| `rate_limited`             | 429                                                               |
+| `upstream_error`           | 5xx、想定外のステータス                                           |
+| `too_large`                | 展開後の本文が上限（5 MiB）を超えた                               |
+| `unsupported_content_type` | HTML とテキスト以外                                               |
+| `timeout`                  | 全体の制限時間を超えた                                            |
+| `network_error`            | DNS の失敗、接続の失敗、リダイレクトの上限                        |
+| `browser_unavailable`      | 共有ブラウザにつながらない                                        |
+| `site_changed`             | 判定サイトの画面か応答が想定と違う（`checkShadowban` だけが使う） |
 
 ### mode の自動切り替え
 
@@ -79,13 +80,17 @@ chatsumi は外のデータを摘んでくる窓口。docker01 で動くコン�
 
 `verdict` は `AVAILABLE` を `search_ok`、`FORBIDDEN` を `search_excluded`、`QUATE_FORBIDDEN` を `quote_source_excluded` にし、それ以外（知らない値を含む）を `error` にする。
 
-アカウントが見つからない、凍結、非公開、ポストが無いときは、`posts` が空でも成功として返す。それ以外で `posts` が無ければ `upstream_error` にする。
+アカウントが見つからない、凍結、非公開、ポストが無いときは、`posts` が空でも成功として返す。それ以外で `posts` が無いか空なら `upstream_error` にする。
 
 失敗：`{ ok: false, error: { type, message } }`。`type` は `fetchText` と同じ一覧から使う。
 
+どの段階で失敗したかで分ける。`network_error`・`upstream_error`・`rate_limited` は判定サイトの側の不調で、待てば直る。`site_changed` は画面や応答が変わったもので、chatsumi を直すまで直らない。
+
+- `network_error`：判定サイトのページが開けない、またはページ自体が失敗のステータスを返した
 - `rate_limited`：判定サイトが混んでいて判定が空のまま返った（`api_status` の `rate_limit`）、または判定の API が 429 を返した。判定が空でも「BAN なし」と区別できるよう、成功にはしない
-- `upstream_error`：判定の API が 429 以外の失敗を返した、応答の形が違う
-- `timeout`、`network_error`、`browser_unavailable`、`ssrf_blocked`：`fetchText` の browser と同じ
+- `upstream_error`：判定の API が 429 以外の失敗を返した（`message` に応答の本文の頭を添える）、またはポストが返るはずなのに無い
+- `site_changed`：入力欄かチェックボックスが見つからない、送信しても判定の API が呼ばれない、応答が JSON でないか形が違う
+- `timeout`、`browser_unavailable`、`ssrf_blocked`：`fetchText` の browser と同じ
 
 ### `POST /listRecent`（段階 2）
 

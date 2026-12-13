@@ -125,16 +125,24 @@ describe("toShadowbanReport", () => {
 		});
 	});
 
+	it("ポストが返るはずなのに空なら upstream_error", () => {
+		const res = toShadowbanReport({ ...clean, tweets: [] });
+		expect(res).toMatchObject({
+			ok: false,
+			error: { type: "upstream_error" },
+		});
+	});
+
 	it("値が無い項目は null にする", () => {
-		const res = toShadowbanReport({ tweets: [] });
+		const res = toShadowbanReport({ no_tweet: true, tweets: [] });
 		expect(res.ok && res.value.account.ghostBan).toBeNull();
 	});
 
-	it("形が違えば upstream_error", () => {
+	it("形が違えば site_changed", () => {
 		for (const body of [null, "x", { tweets: [{ status: "AVAILABLE" }] }]) {
 			expect(toShadowbanReport(body)).toMatchObject({
 				ok: false,
-				error: { type: "upstream_error" },
+				error: { type: "site_changed" },
 			});
 		}
 	});

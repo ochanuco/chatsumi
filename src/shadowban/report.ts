@@ -59,7 +59,7 @@ export function toShadowbanReport(
 ): Result<ShadowbanReport, FetchError> {
 	const parsed = v.safeParse(UpstreamSchema, body);
 	if (!parsed.success) {
-		return err(fetchError("upstream_error", "unexpected checker response"));
+		return err(fetchError("site_changed", "unexpected checker response"));
 	}
 	const u = parsed.output;
 	// 混んでいると判定が空のまま返るので、「BAN なし」と区別できるよう失敗にする
@@ -83,7 +83,8 @@ export function toShadowbanReport(
 		account.protected ||
 		account.noTweet
 	);
-	if (postsExpected && !u.tweets) {
+	// 判定が取れなかった回も、空の配列で成功のように返ることがある
+	if (postsExpected && (u.tweets ?? []).length === 0) {
 		return err(fetchError("upstream_error", "checker returned no posts"));
 	}
 	const posts: ShadowbanPost[] = (u.tweets ?? []).map((t) => ({
