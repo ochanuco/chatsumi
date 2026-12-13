@@ -32,6 +32,7 @@ describe.skipIf(!executablePath)("createCheckShadowban（実ブラウザ）", ()
 	let server: Server;
 	let port: number;
 	let status = 200;
+	let page = PAGE;
 
 	beforeAll(async () => {
 		server = createServer((req, res) => {
@@ -46,6 +47,10 @@ describe.skipIf(!executablePath)("createCheckShadowban（実ブラウザ）", ()
 						searchban: boolean;
 					};
 					res.statusCode = status;
+					if (status >= 500) {
+						res.end("checker failed to read the timeline");
+						return;
+					}
 					res.setHeader("content-type", "application/json");
 					res.end(
 						JSON.stringify({
@@ -71,7 +76,7 @@ describe.skipIf(!executablePath)("createCheckShadowban（実ブラウザ）", ()
 				return;
 			}
 			res.setHeader("content-type", "text/html; charset=utf-8");
-			res.end(PAGE);
+			res.end(page);
 		});
 		await new Promise<void>((resolve) =>
 			server.listen(0, "127.0.0.1", resolve),
@@ -83,10 +88,10 @@ describe.skipIf(!executablePath)("createCheckShadowban（実ブラウザ）", ()
 		server.close();
 	});
 
-	const check = () =>
+	const check = (timeoutMs = 15_000) =>
 		createCheckShadowban({
 			siteUrl: `http://127.0.0.1:${port}/`,
-			timeoutMs: 15_000,
+			timeoutMs,
 			run: createBrowserRunner({
 				cdpUrl: "unused",
 				maxConcurrency: 1,
@@ -120,5 +125,40 @@ describe.skipIf(!executablePath)("createCheckShadowban（実ブラウザ）", ()
 		status = 429;
 		const res = await check()({ screenName: "example_user" });
 		expect(res).toMatchObject({ ok: false, error: { type: "rate_limited" } });
+	});
+
+	it("判定の API が 5xx なら、応答の本文を添えて upstream_error", async () => {
+		status = 500;
+		const res = await check()({ screenName: "example_user" });
+		expect(res).toMatchObject({
+			ok: false,
+			error: {
+				type: "upstream_error",
+				message: "checker returned 500: checker failed to read the timeline",
+			},
+		});
+	});
+
+	it("チェックボックスが無ければ site_changed", async () => {
+		status = 200;
+		page = PAGE.replace('id="searchban-check"', 'id="renamed"');
+		try {
+			// 要素が現れるのを制限時間いっぱいまで待つので、短くする
+			const res = await check(2_000)({ screenName: "example_user" });
+			expect(res).toMatchObject({ ok: false, error: { type: "site_changed" } });
+		} finally {
+			page = PAGE;
+		}
+	});
+
+	it("判定の API の path が変われば site_changed", async () => {
+		status = 200;
+		page = PAGE.replace('fetch("/api/check-by-user"', 'fetch("/api/renamed"');
+		try {
+			const res = await check(2_000)({ screenName: "example_user" });
+			expect(res).toMatchObject({ ok: false, error: { type: "site_changed" } });
+		} finally {
+			page = PAGE;
+		}
 	});
 });

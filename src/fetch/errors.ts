@@ -10,7 +10,8 @@ export type FetchErrorType =
 	| "unsupported_content_type"
 	| "timeout"
 	| "network_error"
-	| "browser_unavailable";
+	| "browser_unavailable"
+	| "site_changed";
 
 export type FetchError = { type: FetchErrorType; message: string };
 

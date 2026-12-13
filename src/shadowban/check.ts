@@ -1,3 +1,4 @@
+import type { Response } from "playwright-core";
 import type { CheckShadowban } from "../api.ts";
 import type { BrowserRunner } from "../fetch/browser.ts";
 import { fetchError } from "../fetch/errors.ts";
@@ -26,40 +27,74 @@ export function createCheckShadowban(
 		const result = await opts.run({
 			url: opts.siteUrl,
 			timeoutMs,
+			// どの段階で失敗したかで type を分ける。判定サイトが落ちているか（network_error）、
+			// X から取れなかったか（upstream_error、rate_limited）は待てば直るが、画面や応答が変わった（site_changed）ものは直らない
 			work: async (page, target, remainingMs) => {
-				await page.goto(target.href, {
-					waitUntil: "domcontentloaded",
-					timeout: remainingMs(),
-				});
+				try {
+					const doc = await page.goto(target.href, {
+						waitUntil: "domcontentloaded",
+						timeout: remainingMs(),
+					});
+					if (doc && !doc.ok()) {
+						return err(
+							fetchError(
+								"network_error",
+								`checker page returned ${doc.status()}`,
+							),
+						);
+					}
+				} catch {
+					return err(fetchError("network_error", "checker page unreachable"));
+				}
+
 				const input = page.locator('input:not([type="checkbox"])').first();
-				await input.waitFor({ timeout: remainingMs() });
-				// 外れていると直近 20 件の判定が返らない
-				await page
-					.locator("#searchban-check")
-					.check({ timeout: remainingMs() });
-				await input.fill(screenName, { timeout: remainingMs() });
-				const [res] = await Promise.all([
-					page.waitForResponse(
-						(r) =>
-							r.request().method() === "POST" &&
-							new URL(r.url()).pathname === CHECK_PATH,
-						{ timeout: remainingMs() },
-					),
-					input.press("Enter", { timeout: remainingMs() }),
-				]);
+				try {
+					await input.waitFor({ timeout: remainingMs() });
+					// 外れていると直近 20 件の判定が返らない
+					await page
+						.locator("#searchban-check")
+						.check({ timeout: remainingMs() });
+					await input.fill(screenName, { timeout: remainingMs() });
+				} catch {
+					return err(fetchError("site_changed", "checker form not found"));
+				}
+
+				let res: Response;
+				try {
+					[res] = await Promise.all([
+						page.waitForResponse(
+							(r) =>
+								r.request().method() === "POST" &&
+								new URL(r.url()).pathname === CHECK_PATH,
+							{ timeout: remainingMs() },
+						),
+						input.press("Enter", { timeout: remainingMs() }),
+					]);
+				} catch {
+					return err(
+						fetchError("site_changed", "checker did not call the check API"),
+					);
+				}
 				if (res.status() === 429) {
 					return err(fetchError("rate_limited", "checker returned 429"));
 				}
 				if (!res.ok()) {
+					const detail = (await res.text().catch(() => ""))
+						.replace(/\s+/g, " ")
+						.trim()
+						.slice(0, 200);
 					return err(
-						fetchError("upstream_error", `checker returned ${res.status()}`),
+						fetchError(
+							"upstream_error",
+							`checker returned ${res.status()}${detail ? `: ${detail}` : ""}`,
+						),
 					);
 				}
 				let body: unknown;
 				try {
 					body = await res.json();
 				} catch {
-					return err(fetchError("upstream_error", "checker returned non-JSON"));
+					return err(fetchError("site_changed", "checker returned non-JSON"));
 				}
 				return toShadowbanReport(body);
 			},
