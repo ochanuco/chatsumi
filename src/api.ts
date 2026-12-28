@@ -44,10 +44,7 @@ export const FetchTextInputSchema = v.object({
 
 /** 判定サイトが付ける判定。サイトの表示（検索OK・検索除外・引用元除外・エラー）に合わせる */
 export type ShadowbanVerdict =
-	| "search_ok"
-	| "search_excluded"
-	| "quote_source_excluded"
-	| "error";
+	"search_ok" | "search_excluded" | "quote_source_excluded" | "error";
 
 export type ShadowbanPost = {
 	/** ツイート ID。2^53 を超えるので文字列で持つ。URL から取れなければ null */
